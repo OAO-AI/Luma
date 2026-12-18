@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="luma-token" content="__LUMA_TOKEN__">
+<title>Luma — 显示控制</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round">
+            <circle cx="12" cy="12" r="3.2" fill="#fff" stroke="none"></circle>
+            <path d="M12 4.3v1.7M12 18v1.7M4.3 12H6M18 12h1.7M6.55 6.55l1.2 1.2M16.25 16.25l1.2 1.2M17.45 6.55l-1.2 1.2M7.75 16.25l-1.2 1.2"></path>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <div class="brand-name">Luma</div>
+          <div class="brand-tag mono">DISPLAY CONTROL</div>
+        </div>
+      </div>
+      <button class="collapse-btn" id="sidebarToggle" type="button" aria-label="收起侧栏" title="收起侧栏">
+        <svg class="collapse-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+          <path d="M9 4v16M15.5 9.5 13 12l2.5 2.5"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="nav-label mono">工作台</div>
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item active" type="button" data-view="display" title="显示控制">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4.6" width="18" height="11.6" rx="2.4"></rect>
+          <path d="M12 16.4v2.8M8.6 19.2h6.8"></path>
+        </svg>
+        <span class="nav-text">显示控制</span>
+      </button>
+      <button class="nav-item" type="button" data-view="templates" title="模板">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.8 20 7.7l-8 3.9-8-3.9 8-3.9Z"></path>
+          <path d="M4 12l8 3.9 8-3.9"></path>
+          <path d="M4 16.2l8 3.9 8-3.9"></path>
+        </svg>
+        <span class="nav-text">模板</span>
+        <span class="nav-count mono" id="navTplCount">0</span>
+      </button>
+      <button class="nav-item" type="button" data-view="settings" title="设置">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7h8M16.5 7H20M4 12h2.5M11 12h9M4 17h10M18.5 17H20"></path>
+          <circle cx="14.25" cy="7" r="2.1"></circle>
+          <circle cx="8.75" cy="12" r="2.1"></circle>
+          <circle cx="16.25" cy="17" r="2.1"></circle>
+        </svg>
+        <span class="nav-text">设置</span>
+      </button>
+    </nav>
+
+    <div class="side-bottom">
+      <div class="side-status" id="sideStatus">
+        <div class="side-status-copy">
+          <div class="side-status-row"><i class="dot"></i><span class="side-status-title" id="sideStatusTitle">本地服务运行中</span></div>
+          <div class="side-status-sub" id="sideStatusSub">正在连接…</div>
+        </div>
+        <div class="side-port-row mono"><span id="sidePort">127.0.0.1</span></div>
+      </div>
+      <div class="side-foot">
+        <span class="version mono" id="versionText">v1.5.0</span>
+        <span class="side-foot-note"><i class="dot ok"></i>仅本机 · 免安装</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="main-inner">
+      <header class="topbar">
+        <div class="crumbs" id="crumbs">本机 <span class="sep">/</span> <b>显示控制</b></div>
+        <div class="conn-pill" id="connPill"><i class="dot"></i><span id="connText">正在连接本地服务…</span></div>
+      </header>
+
+      <!-- ================= 显示控制 ================= -->
+      <section class="view" id="view-display">
+        <div class="hero">
+          <div class="hero-top">
+            <div class="hero-copy">
+              <div class="hero-pill"><i class="dot"></i>本地控制 · 免安装 · 零依赖</div>
+              <h1>把屏幕调到刚刚好。</h1>
+              <p class="hero-sub">DDC/CI 硬件亮度优先，Gamma 软件调光兜底；支持逐屏调整分辨率与刷新率。所有调节都在本机完成。</p>
+              <div class="hero-foot">
+                <div class="hero-tags mono"><span>DDC/CI</span><span>GAMMA RAMP</span><span>DISPLAY MODE</span><span>PORTABLE</span></div>
+                <div class="page-actions">
+                  <button class="btn-soft" id="refreshBtn" type="button">重新检测</button>
+                  <button class="btn-soft" id="resetAllBtn" type="button">重置全部</button>
+                  <button class="btn-primary" id="saveTemplateBtn" type="button">存模板</button>
+                </div>
+              </div>
+            </div>
+
+            <section class="master-card" aria-label="全部屏幕亮度">
+              <div class="master-head">
+                <div class="panel-title">全部屏幕</div>
+                <span class="master-tag mono">MASTER</span>
+              </div>
+              <div class="master-val">
+                <span class="master-num" id="masterNum">100</span><span class="master-unit">%</span>
+                <span class="master-sub">平均亮度</span>
+              </div>
+              <div class="master-ctl">
+                <input class="range master-range" id="masterSlider" type="range" min="0" max="100" step="1" value="100" aria-label="全部屏幕亮度">
+                <div class="chips master-chips" id="masterChips">
+                  <button class="chip mono" type="button" data-v="25">25</button>
+                  <button class="chip mono" type="button" data-v="50">50</button>
+                  <button class="chip mono" type="button" data-v="75">75</button>
+                  <button class="chip mono" type="button" data-v="100">100</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="stat-strip">
+            <div class="stat">
+              <div class="stat-label"><i class="dot green"></i>已连接显示器</div>
+              <div class="stat-num" id="statConnected">0</div>
+              <div class="stat-note">本机当前可控制的屏幕</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label"><i class="dot green"></i>硬件 DDC</div>
+              <div class="stat-num" id="statDdc">0</div>
+              <div class="stat-note">直接调节显示器亮度</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label"><i class="dot amber"></i>软件调光</div>
+              <div class="stat-num" id="statSoft">0</div>
+              <div class="stat-note">Gamma 曲线兜底</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label"><i class="dot dark"></i>全部屏幕</div>
+              <div class="stat-num"><span id="statMaster">100</span><span class="stat-unit">%</span></div>
+              <div class="stat-note">平均亮度 · MASTER</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="list-head">
+          <div class="section-left">
+            <h2>显示器</h2>
+            <span class="count mono" id="countBadge">00</span>
+          </div>
+          <span class="status-text" id="statusText">正在检测 DDC/CI 能力…</span>
+        </div>
+
+        <main class="cards" id="cards" aria-live="polite"></main>
+
+        <footer class="view-foot">
+          <span class="hotkey-hint">Ctrl + Alt + Shift + ↑ / ↓&nbsp;&nbsp;调节亮度&nbsp;&nbsp;&nbsp;·&nbsp;&nbsp;&nbsp;← / →&nbsp;&nbsp;调节色温</span>
+          <span class="tray-hint">关闭窗口后驻留托盘</span>
+        </footer>
+      </section>
+
+      <!-- ================= 模板 ================= -->
+      <section class="view" id="view-templates" hidden>
+        <div class="page-head">
+          <div class="page-copy">
+            <div class="eyebrow mono">TEMPLATES</div>
+            <h1>模板</h1>
+            <p class="page-sub">把当前所有显示器的亮度、对比度与色温存为模板，并自定义名称；切换场景时一键恢复整套参数。</p>
+          </div>
+        </div>
+        <div class="tpl-list" id="templateList"></div>
+      </section>
+
+      <!-- ================= 设置 ================= -->
+      <section class="view" id="view-settings" hidden>
+        <div class="page-head">
+          <div class="page-copy">
+            <div class="eyebrow mono">SETTINGS</div>
+            <h1>设置</h1>
+            <p class="page-sub">开机自启、全局快捷键与后台行为。</p>
+          </div>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>启动与后台</h2>
+            <span class="panel-tag mono">STARTUP</span>
+          </div>
+          <div class="set-row">
+            <div class="set-copy">
+              <div class="set-title">开机自启</div>
+              <div class="set-desc">登录 Windows 后自动在托盘启动 Luma，不弹出窗口，亮度与色温设置照常生效。写入当前用户的启动项，无需管理员权限。</div>
+              <div class="set-hint mono" id="autostartHint">—</div>
+            </div>
+            <button class="switch" id="autostartToggle" type="button" role="switch" aria-checked="false" aria-label="开机自启"><span class="knob"></span></button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>全局快捷键</h2>
+            <span class="panel-tag mono">HOTKEYS</span>
+          </div>
+          <div class="hotkey-list">
+            <div class="hotkey-row">
+              <div class="hotkey-desc">全部屏幕亮度 +5%</div>
+              <div class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>↑</kbd></div>
+            </div>
+            <div class="hotkey-row">
+              <div class="hotkey-desc">全部屏幕亮度 −5%</div>
+              <div class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>↓</kbd></div>
+            </div>
+            <div class="hotkey-row">
+              <div class="hotkey-desc">全部屏幕色温更冷</div>
+              <div class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>←</kbd></div>
+            </div>
+            <div class="hotkey-row">
+              <div class="hotkey-desc">全部屏幕色温更暖</div>
+              <div class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>→</kbd></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>本机与数据</h2>
+            <span class="panel-tag mono">ABOUT</span>
+          </div>
+          <div class="info-grid">
+            <div class="info-cell">
+              <div class="info-k mono">VERSION</div>
+              <div class="info-v" id="aboutVersion">v1.3.1</div>
+            </div>
+            <div class="info-cell">
+              <div class="info-k mono">LOCAL SERVICE</div>
+              <div class="info-v mono" id="aboutPort">127.0.0.1:17895</div>
+            </div>
+            <div class="info-cell">
+              <div class="info-k mono">DATA DIR</div>
+              <div class="info-v mono ellipsis" id="aboutDataDir">—</div>
+            </div>
+          </div>
+          <div class="danger-row">
+            <div class="set-copy">
+              <div class="set-title">退出 Luma</div>
+              <div class="set-desc">完全退出后台服务并关闭界面窗口；显示器的 Gamma 曲线会恢复为中性。</div>
+            </div>
+            <button class="btn-soft" id="quitBtn" type="button">退出 Luma</button>
+          </div>
+        </section>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalBackdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <h3 id="modalTitle">存为模板</h3>
+      <button class="icon-btn" id="modalClose" type="button" aria-label="关闭">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+      </button>
+    </div>
+    <p class="modal-sub" id="modalSub"></p>
+    <label class="field-label" for="templateNameInput">模板名称</label>
+    <input class="text-input" id="templateNameInput" type="text" maxlength="24" placeholder="例如：阅读模式、夜间调光" autocomplete="off" spellcheck="false">
+    <div class="field-error" id="modalError" role="alert"></div>
+    <div class="modal-actions">
+      <button class="btn-soft" id="modalCancel" type="button">取消</button>
+      <button class="btn-primary" id="modalConfirm" type="button">保存模板</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>
