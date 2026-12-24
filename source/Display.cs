@@ -34,6 +34,8 @@ namespace Luma
 
         public IntPtr HMonitor = IntPtr.Zero;
         public IntPtr HPhysical = IntPtr.Zero;
+        /// <summary>dxva2 的物理显示器句柄在当前系统上可能为 0；不能用 IntPtr.Zero 判断无效。</summary>
+        public bool HasPhysical;
         internal Native.PHYSICAL_MONITOR[] PhysArr;
         public uint PhysCount;
 
@@ -59,6 +61,8 @@ namespace Luma
         public DateTime BrightRetryAt = DateTime.MinValue;
         public DateTime ContrastRetryAt = DateTime.MinValue;
         public bool Probing;
+        /// <summary>误从 DDC 回退到软件模式时先保持 Gamma 亮度中性，等用户主动调亮度后再按软件映射压暗。</summary>
+        public bool NeutralGammaBrightness;
 
         // Live values
         public int Brightness = 100;
@@ -85,6 +89,7 @@ namespace Luma
             PhysArr = null;
             PhysCount = 0;
             HPhysical = IntPtr.Zero;
+            HasPhysical = false;
             try
             {
                 if (Dc != IntPtr.Zero) Native.DeleteDC(Dc);
@@ -176,6 +181,7 @@ namespace Luma
                             m.PhysArr = arr;
                             m.PhysCount = cnt;
                             m.HPhysical = arr[0].hPhysicalMonitor;
+                            m.HasPhysical = true;
                             desc = arr[0].szPhysicalMonitorDescription;
                         }
                     }
@@ -373,6 +379,14 @@ namespace Luma
                     m.Contrast = ClampPct(s.Contrast);
                     m.SavedHasContrast = true;
                 }
+                // 上次已确认使用 DDC 硬件亮度：启动时先按硬件模式处理（Gamma 亮度保持 1.0），
+                // 避免冷启动/解锁瞬间 DDC 探测失败时把 Brightness 再乘进 Gamma 造成二次压暗。
+                if (s.DdcBright || s.HasContrast)
+                {
+                    m.BrightnessSupport = DdcSupport.Supported;
+                    m.DdcBrightness = true;
+                    m.UseDdcBrightness = true;
+                }
             }
         }
 
@@ -391,7 +405,7 @@ namespace Luma
         public const int ERROR_GRAPHICS_DDCCI_VCP_NOT_SUPPORTED = unchecked((int)0xC0262584);
         public const int ERROR_GRAPHICS_DDCCI_INVALID_DATA = unchecked((int)0xC0262585);
         public const int DDC_PROBE_RETRIES = 3;
-        public const int DDC_PROBE_RETRY_DELAY_MS = 200;
+        public const int DDC_PROBE_RETRY_DELAY_MS = 250;
         public const int DDC_BETWEEN_FEATURES_MS = 80;
         public const int DDC_WRITE_FAIL_LIMIT = 3;
 
@@ -438,7 +452,6 @@ namespace Luma
             cur = 0;
             max = 0;
             err = 0;
-            if (hPhysical == IntPtr.Zero) { err = ERROR_GRAPHICS_DDCCI_INVALID_DATA; return false; }
             bool locked = DdcBus.Enter();
             if (!locked) { err = -1; return false; }
             try
@@ -464,7 +477,6 @@ namespace Luma
         public static bool DdcSetVcp(IntPtr hPhysical, byte code, uint value, out int err)
         {
             err = 0;
-            if (hPhysical == IntPtr.Zero) { err = ERROR_GRAPHICS_DDCCI_INVALID_DATA; return false; }
             bool locked = DdcBus.Enter();
             if (!locked) { err = -1; return false; }
             try
@@ -531,7 +543,10 @@ namespace Luma
                 }
                 if (i < total - 1)
                 {
-                    if (!SleepCancelable(retryDelayMs, cancelled)) break;
+                    // Exponential backoff: 250ms, 500ms, 1000ms ... so a display that is
+                    // still waking up after unlock/resume gets a fair chance to answer.
+                    int delay = retryDelayMs * (1 << Math.Min(i, 3));
+                    if (!SleepCancelable(delay, cancelled)) break;
                 }
             }
             return false;
@@ -539,13 +554,13 @@ namespace Luma
 
         public static ProbeResult ProbeDdc(IntPtr hPhysical)
         {
-            return ProbeDdc(hPhysical, DDC_PROBE_RETRIES, DDC_PROBE_RETRY_DELAY_MS, null);
+            return ProbeDdc(hPhysical, true, DDC_PROBE_RETRIES, DDC_PROBE_RETRY_DELAY_MS, null);
         }
 
-        public static ProbeResult ProbeDdc(IntPtr hPhysical, int retries, int retryDelayMs, Func<bool> cancelled)
+        public static ProbeResult ProbeDdc(IntPtr hPhysical, bool hasPhysical, int retries, int retryDelayMs, Func<bool> cancelled)
         {
             ProbeResult pr = new ProbeResult();
-            if (hPhysical == IntPtr.Zero)
+            if (!hasPhysical)
             {
                 pr.ErrB = ERROR_GRAPHICS_DDCCI_INVALID_DATA;
                 pr.ErrC = ERROR_GRAPHICS_DDCCI_INVALID_DATA;
@@ -587,7 +602,7 @@ namespace Luma
         {
             foreach (DisplayInfo m in Monitors)
             {
-                ProbeResult pr = ProbeDdc(m.HPhysical);
+                ProbeResult pr = ProbeDdc(m.HPhysical, m.HasPhysical, DDC_PROBE_RETRIES, DDC_PROBE_RETRY_DELAY_MS, null);
                 CompleteProbe(m, pr);
             }
         }
@@ -596,6 +611,7 @@ namespace Luma
         public static void CompleteProbe(DisplayInfo m, ProbeResult pr)
         {
             m.StateReady = true;
+            bool prevUseDdc = m.UseDdcBrightness;
 
             if (pr.DdcB)
             {
@@ -604,6 +620,7 @@ namespace Luma
                 m.DdcMaxB = pr.MaxB > 0 ? pr.MaxB : 100;
                 m.HwBrightRaw = pr.CurB;
                 m.UseDdcBrightness = true;
+                m.NeutralGammaBrightness = false;
                 m.BrightFailStreak = 0;
                 m.BrightRetryAt = DateTime.MinValue;
                 m.LastBrightDdcError = 0;
@@ -611,13 +628,32 @@ namespace Luma
             }
             else
             {
-                m.DdcBrightness = false;
-                m.UseDdcBrightness = false;
-                m.PendingBright = false;
                 m.LastBrightDdcError = pr.ErrB;
-                if (pr.UnsupportedB) m.BrightnessSupport = DdcSupport.Unsupported;
-                // Transient failure keeps whatever capability we already knew:
-                // Supported -> UI shows "DDC 未响应"; Unknown -> "DDC 未响应".
+                if (pr.UnsupportedB)
+                {
+                    // 明确不支持亮度 VCP：才真正切换为软件 Gamma。
+                    m.BrightnessSupport = DdcSupport.Unsupported;
+                    m.DdcBrightness = false;
+                    m.UseDdcBrightness = false;
+                    m.PendingBright = false;
+                    if (prevUseDdc) m.NeutralGammaBrightness = true;
+                }
+                else if (prevUseDdc || m.BrightnessSupport == DdcSupport.Supported)
+                {
+                    // 瞬时无响应（如锁屏唤醒、冷启动刚整备完总线）：保持硬件控制模式，
+                    // 不把 Brightness 叠加进 Gamma；后台重试探测。
+                    m.BrightnessSupport = DdcSupport.Supported;
+                    m.DdcBrightness = true;
+                    m.UseDdcBrightness = true;
+                }
+                else
+                {
+                    // 未知能力的显示器首次探测失败：允许软件 Gamma 逻辑继续工作。
+                    m.DdcBrightness = false;
+                    m.UseDdcBrightness = false;
+                    m.PendingBright = false;
+                }
+                // 不再把未知/瞬时失败直接当作 Unsupported。
             }
 
             if (pr.DdcC)
@@ -656,7 +692,7 @@ namespace Luma
         public static bool WriteDdcBrightnessWithRetry(DisplayInfo m, int retries, int retryDelayMs, out int err)
         {
             err = 0;
-            if (m.HPhysical == IntPtr.Zero || !m.DdcBrightness) { err = ERROR_GRAPHICS_DDCCI_INVALID_DATA; return false; }
+            if (!m.HasPhysical || !m.DdcBrightness) { err = ERROR_GRAPHICS_DDCCI_INVALID_DATA; return false; }
             uint raw = (uint)Math.Round(m.Brightness / 100.0 * m.DdcMaxB);
             if (raw > (uint)m.DdcMaxB) raw = (uint)m.DdcMaxB;
             return DdcSetWithRetry(m.HPhysical, VCP_BRIGHTNESS, raw, retries, retryDelayMs, out err);
@@ -671,7 +707,7 @@ namespace Luma
         public static bool WriteDdcContrastWithRetry(DisplayInfo m, int retries, int retryDelayMs, out int err)
         {
             err = 0;
-            if (m.HPhysical == IntPtr.Zero || !m.DdcContrast) { err = ERROR_GRAPHICS_DDCCI_INVALID_DATA; return false; }
+            if (!m.HasPhysical || !m.DdcContrast) { err = ERROR_GRAPHICS_DDCCI_INVALID_DATA; return false; }
             uint raw = (uint)Math.Round(m.Contrast / 100.0 * m.DdcMaxC);
             if (raw > (uint)m.DdcMaxC) raw = (uint)m.DdcMaxC;
             return DdcSetWithRetry(m.HPhysical, VCP_CONTRAST, raw, retries, retryDelayMs, out err);
@@ -702,7 +738,7 @@ namespace Luma
                 return;
             }
             // Brightness factor 0.08 .. 1.0 for software dimming; neutral when DDC drives brightness.
-            double b = m.UseDdcBrightness ? 1.0 : (0.08 + 0.92 * (ClampPct(m.Brightness) / 100.0));
+            double b = (m.UseDdcBrightness || m.NeutralGammaBrightness) ? 1.0 : (0.08 + 0.92 * (ClampPct(m.Brightness) / 100.0));
             double[] mul = KelvinMultipliers(m.Warmth);
             ushort[] ramp = new ushort[768];
             for (int ch = 0; ch < 3; ch++)

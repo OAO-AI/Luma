@@ -13,6 +13,8 @@ namespace Luma
         public int Contrast = 50;
         public bool HasContrast;
         public int Warmth = 0;
+        /// <summary>该显示器上一次确认使用 DDC/CI 硬件亮度（用于重启后瞬时 DDC 失败时保持硬件模式，避免叠加 Gamma 二次压暗）。</summary>
+        public bool DdcBright;
 
         public string Key { get { return Dev + "|" + Name; } }
     }
@@ -118,6 +120,7 @@ namespace Luma
                     if (d.TryGetValue("brightness", out b64) && int.TryParse(b64, out v)) ds.Brightness = v;
                     if (d.TryGetValue("contrast", out b64) && int.TryParse(b64, out v)) ds.Contrast = v;
                     if (d.TryGetValue("contrast_set", out b64)) ds.HasContrast = b64 == "1";
+                    if (d.TryGetValue("ddc_bright", out b64)) ds.DdcBright = b64 == "1";
                     if (d.TryGetValue("warmth", out b64) && int.TryParse(b64, out v)) ds.Warmth = v;
                     if (ds.Dev.Length > 0) s.Displays.Add(ds);
                 }
@@ -144,6 +147,7 @@ namespace Luma
                     sb.AppendLine("brightness=" + d.Brightness);
                     sb.AppendLine("contrast=" + d.Contrast);
                     sb.AppendLine("contrast_set=" + (d.HasContrast ? "1" : "0"));
+                    sb.AppendLine("ddc_bright=" + (d.DdcBright ? "1" : "0"));
                     sb.AppendLine("warmth=" + d.Warmth);
                 }
                 File.WriteAllText(FilePath, sb.ToString(), new UTF8Encoding(false));
@@ -191,6 +195,7 @@ namespace Luma
             d.Contrast = m.Contrast;
             d.Warmth = m.Warmth;
             if (m.DdcContrast) d.HasContrast = true;
+            d.DdcBright = m.BrightnessSupport == DdcSupport.Supported && m.UseDdcBrightness;
         }
     }
 }

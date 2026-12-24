@@ -25,6 +25,7 @@ namespace Luma
         private volatile bool running;
         private Timer saveTimer;
         private Timer scheduleTimer;
+        private Timer resumeTimer;
         private readonly List<Timer> probeTimers = new List<Timer>();
         private string lastTemplateModeWarning;
         private readonly object probeTimerLock = new object();
@@ -186,6 +187,7 @@ namespace Luma
             if (m.UseDdcBrightness || m.GammaOk)
             {
                 m.Brightness = DisplayManager.ClampPct(td.Brightness);
+                m.NeutralGammaBrightness = false;
                 if (m.UseDdcBrightness) { m.PendingBright = true; wake = true; }
                 touched = true;
             }
@@ -644,6 +646,9 @@ namespace Luma
             Timer sch = scheduleTimer;
             scheduleTimer = null;
             if (sch != null) { try { sch.Dispose(); } catch { } }
+            Timer rt = resumeTimer;
+            resumeTimer = null;
+            if (rt != null) { try { rt.Dispose(); } catch { } }
             lock (sync)
             {
                 try
@@ -725,8 +730,9 @@ namespace Luma
                 }
             }
             foreach (DisplayInfo m in list) QueueProbe(m, myGen);
-            // Re-check displays that fell back to software (3s and 10s after startup/refresh).
-            ScheduleSoftwareRecheck(myGen, 3000, 10000);
+            // Re-check displays that fell back to software, or that are in optimistic DDC mode
+            // after a transient failure (3s / 10s / 30s after startup/refresh).
+            ScheduleSoftwareRecheck(myGen, 3000, 10000, 30000);
         }
 
         private void QueueProbe(DisplayInfo mm, int g)
@@ -742,7 +748,7 @@ namespace Luma
                 ProbeResult pr;
                 lock (ioLock)
                 {
-                    pr = DisplayManager.ProbeDdc(mm.HPhysical,
+                    pr = DisplayManager.ProbeDdc(mm.HPhysical, mm.HasPhysical,
                         DisplayManager.DDC_PROBE_RETRIES,
                         DisplayManager.DDC_PROBE_RETRY_DELAY_MS,
                         delegate { return g != gen || !running; });
@@ -786,7 +792,8 @@ namespace Luma
                 foreach (DisplayInfo m in dm.Monitors)
                 {
                     if (m.Probing) continue;
-                    bool needBright = !m.UseDdcBrightness && m.BrightnessSupport != DdcSupport.Unsupported;
+                    bool needBright = (!m.UseDdcBrightness && m.BrightnessSupport != DdcSupport.Unsupported)
+                        || (m.UseDdcBrightness && m.LastBrightDdcError != 0);
                     bool needContrast = !m.DdcContrast && m.ContrastSupport != DdcSupport.Unsupported && m.UseDdcBrightness;
                     if (needBright || needContrast) targets.Add(m);
                 }
@@ -794,11 +801,25 @@ namespace Luma
             foreach (DisplayInfo m in targets) QueueProbe(m, expectedGen);
         }
 
-        /// <summary>Called after session unlock / resume: re-apply Gamma and retry any software-mode displays.</summary>
+        /// <summary>Called after session unlock / resume: re-apply Gamma immediately, then re-probe after a short grace period.</summary>
         public void OnSessionResumed()
         {
             ReapplyGammaAll();
-            TriggerReprobe(false);
+            Timer old = resumeTimer;
+            resumeTimer = null;
+            if (old != null) { try { old.Dispose(); } catch { } }
+
+            Timer t = null;
+            t = new Timer(delegate
+            {
+                try { t.Dispose(); } catch { }
+                if (!ReferenceEquals(resumeTimer, t)) return;
+                resumeTimer = null;
+                lock (sync) { if (!running) return; }
+                TriggerReprobe(false);
+            }, null, Timeout.Infinite, Timeout.Infinite);
+            resumeTimer = t;
+            try { t.Change(1500, Timeout.Infinite); } catch { }
         }
 
         // ==================================================================
@@ -840,14 +861,14 @@ namespace Luma
                     lock (sync)
                     {
                         if (!dm.Monitors.Contains(m)) continue;
-                        if (m.PendingBright && m.UseDdcBrightness && m.DdcBrightness && m.HPhysical != IntPtr.Zero && m.BrightRetryAt <= now)
+                        if (m.PendingBright && m.UseDdcBrightness && m.DdcBrightness && m.HasPhysical && m.BrightRetryAt <= now)
                         {
                             m.PendingBright = false;
                             pb = true;
                             hp = m.HPhysical;
                             braw = RawLocked(m.Brightness, m.DdcMaxB);
                         }
-                        if (m.PendingContrast && m.DdcContrast && m.HPhysical != IntPtr.Zero && m.ContrastRetryAt <= now)
+                        if (m.PendingContrast && m.DdcContrast && m.HasPhysical && m.ContrastRetryAt <= now)
                         {
                             m.PendingContrast = false;
                             pc = true;
@@ -922,30 +943,26 @@ namespace Luma
                         m.PendingBright = false;
                         m.BrightFailStreak = 0;
                         m.BrightRetryAt = DateTime.MinValue;
+                        m.NeutralGammaBrightness = true; // 不把 DDC 百分比叠加到硬件亮度上造成二次压暗
                         try { DisplayManager.ApplyGamma(m); } catch { }
                         SetNoticeLocked("该显示器不支持 DDC/CI 亮度控制，已切换为软件 Gamma", 2);
                         ScheduleSaveLocked();
                         return;
                     }
-                    m.BrightFailStreak++;
-                    if (m.BrightFailStreak >= DisplayManager.DDC_WRITE_FAIL_LIMIT)
-                    {
-                        m.BrightFailStreak = 0;
-                        m.BrightRetryAt = DateTime.MinValue;
-                        m.DdcBrightness = false;
-                        m.UseDdcBrightness = false;
-                        m.PendingBright = false;
-                        try { DisplayManager.ApplyGamma(m); } catch { }
-                        SetNoticeLocked("DDC/CI 写入连续失败，已暂时切换为软件调光，将自动复查", 2);
+                    // Transient error (e.g. monitor still waking up after unlock): NEVER fall back to
+                    // software Gamma here — hardware brightness is still at the DDC level, so applying
+                    // the brightness percentage again in Gamma would double-dim the screen.
+                    // Keep hardware mode and retry with exponential backoff.
+                    m.BrightFailStreak = Math.Min(m.BrightFailStreak + 1, 6);
+                    int backoff = Math.Min(8000, 250 * (1 << (m.BrightFailStreak - 1)));
+                    m.LastBrightDdcError = err;
+                    m.PendingBright = true;
+                    m.BrightRetryAt = DateTime.Now.AddMilliseconds(backoff);
+                    if (m.BrightFailStreak == 1)
+                        SetNoticeLocked("DDC/CI 暂未响应，正在自动重试（保持硬件亮度模式）", 1);
+                    if (m.BrightFailStreak == 3)
                         ScheduleSoftwareRecheck(myGen, 3000, 10000);
-                        ScheduleSaveLocked();
-                    }
-                    else
-                    {
-                        // Transient error: keep the pending value and retry after a short backoff.
-                        m.PendingBright = true;
-                        m.BrightRetryAt = DateTime.Now.AddMilliseconds(m.BrightFailStreak == 1 ? 250 : 500);
-                    }
+                    ScheduleSaveLocked();
                 }
                 else if (code == DisplayManager.VCP_CONTRAST)
                 {
@@ -1018,6 +1035,7 @@ namespace Luma
                     }
                     m.UserTouched = true;
                     m.Brightness = v;
+                    m.NeutralGammaBrightness = false;
                     if (m.UseDdcBrightness)
                     {
                         m.PendingBright = true;
@@ -1113,6 +1131,7 @@ namespace Luma
                 {
                     m.UserTouched = true;
                     m.Brightness = v;
+                    m.NeutralGammaBrightness = false;
                     if (m.UseDdcBrightness)
                     {
                         m.PendingBright = true;
@@ -1151,6 +1170,7 @@ namespace Luma
             m.UserTouched = true;
             m.Brightness = 100;
             m.Warmth = 0;
+            m.NeutralGammaBrightness = false;
             if (m.DdcContrast) m.Contrast = 100;
             if (m.UseDdcBrightness) { m.PendingBright = true; wake = true; }
             try { DisplayManager.ApplyGamma(m); } catch { }

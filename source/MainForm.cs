@@ -378,9 +378,10 @@ namespace Luma
             {
                 DisplayInfo mm = m;
                 IntPtr hp = m.HPhysical;
+                bool hasHp = m.HasPhysical;
                 ThreadPool.QueueUserWorkItem(delegate(object st)
                 {
-                    ProbeResult pr = DisplayManager.ProbeDdc(hp);
+                    ProbeResult pr = DisplayManager.ProbeDdc(hp, hasHp, DisplayManager.DDC_PROBE_RETRIES, DisplayManager.DDC_PROBE_RETRY_DELAY_MS, null);
                     try
                     {
                         BeginInvoke((MethodInvoker)delegate { OnProbeDone(mm, pr); });
@@ -477,7 +478,7 @@ namespace Luma
             ddcTimer.Stop();
             foreach (DisplayInfo m in dm.Monitors)
             {
-                if (m.PendingBright && m.DdcBrightness && m.HPhysical != IntPtr.Zero)
+                if (m.PendingBright && m.DdcBrightness && m.HasPhysical)
                 {
                     m.PendingBright = false;
                     IntPtr h = m.HPhysical;
@@ -494,7 +495,7 @@ namespace Luma
                         if (!ok) PostUi(delegate { HandleDdcFail(mm, 0x10); });
                     });
                 }
-                if (m.PendingContrast && m.DdcContrast && m.HPhysical != IntPtr.Zero)
+                if (m.PendingContrast && m.DdcContrast && m.HasPhysical)
                 {
                     m.PendingContrast = false;
                     IntPtr h = m.HPhysical;
