@@ -140,7 +140,7 @@ namespace Luma
             catch { }
         }
 
-        private static Rectangle PickTargetRect(bool preferSecondary, int width, int height)
+        private static Rectangle PickWorkArea(bool preferSecondary)
         {
             try
             {
@@ -153,13 +153,66 @@ namespace Luma
                     }
                 }
                 if (target == null) target = Screen.PrimaryScreen;
-                Rectangle wa = target.WorkingArea;
-                return new Rectangle(wa.X + (wa.Width - width) / 2, wa.Y + (wa.Height - height) / 2, width, height);
+                return target.WorkingArea;
             }
             catch
             {
-                return new Rectangle(60, 60, width, height);
+                return new Rectangle(0, 0, 1280, 720);
             }
+        }
+
+        private static float SafeScale(uint dpi)
+        {
+            if (dpi < 72 || dpi > 480) return 1f;
+            return dpi / 96f;
+        }
+
+        private static float SystemScale()
+        {
+            try { return SafeScale(Native.GetDpiForSystem()); }
+            catch { return 1f; }
+        }
+
+        // Physical-pixel bounds for a window of dipW x dipH CSS pixels on the
+        // target work area: scaled by the monitor DPI, clamped to fit, centred.
+        private static Rectangle ComputeTargetBounds(IntPtr hwnd, bool preferSecondary, int dipW, int dipH)
+        {
+            Rectangle wa = PickWorkArea(preferSecondary);
+            float scale = 1f;
+            if (hwnd != IntPtr.Zero)
+            {
+                try { scale = SafeScale(Native.GetDpiForWindow(hwnd)); } catch { }
+            }
+            if (scale <= 0f) scale = SystemScale();
+            int w = (int)Math.Round(dipW * scale);
+            int h = (int)Math.Round(dipH * scale);
+            int margin = (int)Math.Round(12 * scale);
+            int maxW = Math.Max(320, wa.Width - margin * 2);
+            int maxH = Math.Max(240, wa.Height - margin * 2);
+            if (w > maxW) w = maxW;
+            if (h > maxH) h = maxH;
+            int x = wa.X + (wa.Width - w) / 2;
+            int y = wa.Y + (wa.Height - h) / 2;
+            return new Rectangle(x, y, w, h);
+        }
+
+        // Chromium takes --window-size / --window-position in DIPs; passing raw
+        // physical pixels makes the window oversized and off-centre on 125%/150%
+        // displays. Compute the placement in CSS pixels for the launch flags.
+        private static void ComputeLaunchArgs(bool preferSecondary, int dipW, int dipH, out int wDip, out int hDip, out int xDip, out int yDip)
+        {
+            Rectangle wa = PickWorkArea(preferSecondary);
+            float scale = SystemScale();
+            int workW = (int)Math.Floor(wa.Width / scale);
+            int workH = (int)Math.Floor(wa.Height / scale);
+            int left = (int)Math.Round(wa.X / scale);
+            int top = (int)Math.Round(wa.Y / scale);
+            wDip = Math.Min(dipW, Math.Max(640, workW - 24));
+            hDip = Math.Min(dipH, Math.Max(480, workH - 24));
+            xDip = left + (workW - wDip) / 2;
+            yDip = top + (workH - hDip) / 2;
+            if (xDip < left) xDip = left;
+            if (yDip < top) yDip = top;
         }
 
         private static string Quote(string s)
@@ -186,9 +239,11 @@ namespace Luma
             string url = "http://127.0.0.1:" + port + "/";
             string profileDir = Path.Combine(Settings.DataDir, "ui-profile");
             try { Directory.CreateDirectory(profileDir); } catch { }
+            try { UiCache.Clean(profileDir, 1); } catch { }
 
             int winW = 1220, winH = 820;
-            Rectangle rect = PickTargetRect(preferSecondary, winW, winH);
+            int wDip, hDip, xDip, yDip;
+            ComputeLaunchArgs(preferSecondary, winW, winH, out wDip, out hDip, out xDip, out yDip);
 
             string edge = FindEdge();
             bool launched = false;
@@ -198,10 +253,13 @@ namespace Luma
                 args.Append("--app=").Append(url).Append(' ');
                 args.Append("--user-data-dir=").Append(Quote(profileDir)).Append(' ');
                 args.Append("--no-first-run --no-default-browser-check --disable-sync --disable-background-mode --no-service-autorun ");
-                args.Append("--disable-features=msEdgeFirstRunExperience,msEdgeSidebarV2 ");
+                args.Append("--disable-component-update --disable-background-networking --disable-domain-reliability --no-pings ");
+                args.Append("--disable-client-side-phishing-detection --disable-extensions ");
+                args.Append("--disk-cache-size=20971520 --media-cache-size=10485760 ");
+                args.Append("--disable-features=msEdgeFirstRunExperience,msEdgeSidebarV2,OptimizationHints ");
                 if (devProfile) args.Append("--remote-debugging-port=17996 ");
-                args.Append("--window-size=").Append(winW).Append(',').Append(winH).Append(' ');
-                args.Append("--window-position=").Append(rect.X).Append(',').Append(rect.Y);
+                args.Append("--window-size=").Append(wDip).Append(',').Append(hDip).Append(' ');
+                args.Append("--window-position=").Append(xDip).Append(',').Append(yDip);
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo(edge, args.ToString());
@@ -220,7 +278,13 @@ namespace Luma
                     hwnd = FindWindow();
                     if (hwnd != IntPtr.Zero)
                     {
-                        if (preferSecondary)
+                        // Always enforce exact physical-pixel bounds so the window
+                        // is centred on the work area regardless of display scaling
+                        // or any placement Edge restored from the profile.
+                        Rectangle rect = ComputeTargetBounds(hwnd, preferSecondary, winW, winH);
+                        try { Native.MoveWindow(hwnd, rect.X, rect.Y, rect.Width, rect.Height, true); } catch { }
+                        Thread.Sleep(120);
+                        if (Native.IsWindow(hwnd))
                         {
                             try { Native.MoveWindow(hwnd, rect.X, rect.Y, rect.Width, rect.Height, true); } catch { }
                         }

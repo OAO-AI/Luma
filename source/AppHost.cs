@@ -381,6 +381,7 @@ namespace Luma
             try { if (reloadTimer != null) { reloadTimer.Stop(); reloadTimer.Dispose(); reloadTimer = null; } } catch { }
             try { UnregisterHotKeys(); } catch { }
             try { windows.CloseWindow(); } catch { }
+            try { Thread.Sleep(500); UiCache.Clean(System.IO.Path.Combine(Settings.DataDir, "ui-profile"), 4); } catch { }
             try { server.Stop(); } catch { }
             try { app.Shutdown(); } catch { }
             try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
