@@ -40,8 +40,15 @@ namespace Luma
 
         private IntPtr lastHwnd = IntPtr.Zero;
         private DateTime guardUntil = DateTime.MinValue;
+        private DateTime nextIconCheck = DateTime.MinValue;
         private bool exiting;
         private bool balloonShown;
+        // Watcher cadence: slow while no window exists, fast right after a window
+        // appears (icon guard), then steady polling with icon checks every 4 s.
+        private const int IdleWatchMs = 2500;
+        private const int GuardWatchMs = 800;
+        private const int SteadyWatchMs = 2000;
+        private static readonly TimeSpan SteadyIconCheckEvery = TimeSpan.FromSeconds(4);
 
         private class HiddenForm : Form
         {
@@ -128,7 +135,7 @@ namespace Luma
             if (showEvent != null) StartShowListener();
 
             watcher = new System.Windows.Forms.Timer();
-            watcher.Interval = 800;
+            watcher.Interval = IdleWatchMs;
             watcher.Tick += delegate { WatcherTick(); };
             watcher.Start();
 
@@ -147,28 +154,35 @@ namespace Luma
             IntPtr hwnd = windows.EnsureWindow(startSecondary, true);
             if (hwnd != IntPtr.Zero)
             {
-                lastHwnd = hwnd;
-                guardUntil = DateTime.Now.AddMilliseconds(2600);
-                windows.ApplyIcons(hwnd);
+                BeginIconGuard(hwnd);
             }
+        }
+
+        private void BeginIconGuard(IntPtr hwnd)
+        {
+            lastHwnd = hwnd;
+            guardUntil = DateTime.Now.AddMilliseconds(2600);
+            nextIconCheck = DateTime.MinValue;
+            if (watcher != null && watcher.Interval != GuardWatchMs) watcher.Interval = GuardWatchMs;
+            windows.ApplyIcons(hwnd);
         }
 
         private void WatcherTick()
         {
             if (exiting) return;
+            DateTime now = DateTime.Now;
             IntPtr hwnd = windows.FindWindow();
             if (hwnd != lastHwnd)
             {
                 if (hwnd != IntPtr.Zero)
                 {
-                    lastHwnd = hwnd;
-                    guardUntil = DateTime.Now.AddMilliseconds(2600);
-                    windows.ApplyIcons(hwnd);
+                    BeginIconGuard(hwnd);
                 }
                 else
                 {
                     bool wasOpen = lastHwnd != IntPtr.Zero;
                     lastHwnd = IntPtr.Zero;
+                    if (watcher != null && watcher.Interval != IdleWatchMs) watcher.Interval = IdleWatchMs;
                     if (wasOpen && !balloonShown && tray != null)
                     {
                         balloonShown = true;
@@ -182,9 +196,17 @@ namespace Luma
                 }
                 return;
             }
-            if (hwnd != IntPtr.Zero && (DateTime.Now < guardUntil || !windows.IconsMatch(hwnd)))
+            if (hwnd == IntPtr.Zero) return;
+            if (now < guardUntil)
             {
                 windows.ApplyIcons(hwnd);
+                return;
+            }
+            if (watcher != null && watcher.Interval != SteadyWatchMs) watcher.Interval = SteadyWatchMs;
+            if (now >= nextIconCheck)
+            {
+                nextIconCheck = now + SteadyIconCheckEvery;
+                if (!windows.IconsMatch(hwnd)) windows.ApplyIcons(hwnd);
             }
         }
 

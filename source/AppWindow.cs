@@ -31,6 +31,10 @@ namespace Luma
         private readonly Dictionary<IntPtr, DateTime> lastTaskbarRefresh = new Dictionary<IntPtr, DateTime>();
         private Native.EnumWindowsProc enumProc;
         private IntPtr foundHwnd;
+        [ThreadStatic] private static StringBuilder tlsClsBuf;
+        [ThreadStatic] private static StringBuilder tlsTitleBuf;
+        private const uint IconQueryTimeoutMs = 150;
+        private const uint IconSetTimeoutMs = 200;
 
         public WindowManager(int port, bool devProfile)
         {
@@ -77,15 +81,17 @@ namespace Luma
             try
             {
                 if (!Native.IsWindowVisible(hwnd)) return true;
-                StringBuilder cls = new StringBuilder(64);
+                StringBuilder cls = tlsClsBuf ?? (tlsClsBuf = new StringBuilder(96));
+                cls.Clear();
                 int n = Native.GetClassName(hwnd, cls, cls.Capacity);
-                if (n <= 0) return true;
-                string cname = cls.ToString(0, n);
-                if (!cname.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal)) return true;
+                if (n < 17) return true;
+                if (string.CompareOrdinal(cls.ToString(0, 17), "Chrome_WidgetWin_") != 0) return true;
 
                 int len = Native.GetWindowTextLength(hwnd);
                 if (len <= 0) return true;
-                StringBuilder sb = new StringBuilder(len + 2);
+                StringBuilder sb = tlsTitleBuf ?? (tlsTitleBuf = new StringBuilder(512));
+                sb.Clear();
+                if (len + 2 > sb.Capacity) sb.EnsureCapacity(len + 2);
                 int m = Native.GetWindowText(hwnd, sb, sb.Capacity);
                 if (m <= 0) return true;
                 if (!IsLumaTitle(sb.ToString(0, m))) return true;
@@ -364,6 +370,35 @@ namespace Luma
             return sm;
         }
 
+        // Synchronous SendMessage cross-process calls can block the UI thread when
+        // Edge is busy, so every icon query/set goes through SendMessageTimeout.
+        private static bool TryGetIcon(IntPtr hwnd, int which, out IntPtr icon)
+        {
+            icon = IntPtr.Zero;
+            try
+            {
+                IntPtr result;
+                IntPtr ok = Native.SendMessageTimeout(hwnd, WM_GETICON, (IntPtr)which, IntPtr.Zero,
+                    Native.SMTO_ABORTIFHUNG, IconQueryTimeoutMs, out result);
+                if (ok == IntPtr.Zero) return false;
+                icon = result;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static bool TrySetIcon(IntPtr hwnd, int which, IntPtr icon)
+        {
+            try
+            {
+                IntPtr result;
+                IntPtr ok = Native.SendMessageTimeout(hwnd, WM_SETICON, (IntPtr)which, icon,
+                    Native.SMTO_ABORTIFHUNG, IconSetTimeoutMs, out result);
+                return ok != IntPtr.Zero;
+            }
+            catch { return false; }
+        }
+
         public bool IconsMatch(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return true;
@@ -371,8 +406,10 @@ namespace Luma
             {
                 Icon ismall = IconForSize(SmallIconSize());
                 Icon ibig = IconForSize(TaskbarSizeForWindow(hwnd));
-                IntPtr curSmall = Native.SendMessage(hwnd, WM_GETICON, (IntPtr)ICON_SMALL, IntPtr.Zero);
-                IntPtr curBig = Native.SendMessage(hwnd, WM_GETICON, (IntPtr)ICON_BIG, IntPtr.Zero);
+                IntPtr curSmall, curBig;
+                // A hung window times out: treat it as matching so we do not keep hammering it.
+                if (!TryGetIcon(hwnd, ICON_SMALL, out curSmall)) return true;
+                if (!TryGetIcon(hwnd, ICON_BIG, out curBig)) return true;
                 if (ismall != null && curSmall != ismall.Handle) return false;
                 if (ibig != null && curBig != ibig.Handle) return false;
                 return true;
@@ -399,22 +436,16 @@ namespace Luma
                 if (ismall != null)
                 {
                     IntPtr h = ismall.Handle;
-                    IntPtr cur = Native.SendMessage(hwnd, WM_GETICON, (IntPtr)ICON_SMALL, IntPtr.Zero);
-                    if (cur != h)
-                    {
-                        Native.SendMessage(hwnd, WM_SETICON, (IntPtr)ICON_SMALL, h);
+                    IntPtr cur;
+                    if (TryGetIcon(hwnd, ICON_SMALL, out cur) && cur != h && TrySetIcon(hwnd, ICON_SMALL, h))
                         changed = true;
-                    }
                 }
                 if (ibig != null)
                 {
                     IntPtr h = ibig.Handle;
-                    IntPtr cur = Native.SendMessage(hwnd, WM_GETICON, (IntPtr)ICON_BIG, IntPtr.Zero);
-                    if (cur != h)
-                    {
-                        Native.SendMessage(hwnd, WM_SETICON, (IntPtr)ICON_BIG, h);
+                    IntPtr cur;
+                    if (TryGetIcon(hwnd, ICON_BIG, out cur) && cur != h && TrySetIcon(hwnd, ICON_BIG, h))
                         changed = true;
-                    }
                 }
                 if (changed) ScheduleTaskbarRefresh(hwnd);
             }

@@ -26,7 +26,16 @@ namespace Luma
         private TcpListener listener;
         private Thread acceptThread;
         private volatile bool running;
-        private readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        // JavaScriptSerializer is not documented as thread-safe; one instance per worker thread.
+        [ThreadStatic] private static JavaScriptSerializer tlsJson;
+        private static JavaScriptSerializer Json
+        {
+            get { return tlsJson ?? (tlsJson = new JavaScriptSerializer()); }
+        }
+        // Static UI assets are immutable; encode once instead of on every request.
+        private static byte[] stylesBytes;
+        private static byte[] appJsBytes;
+        private byte[] indexBytes;
 
         public int Port { get; private set; }
         public string Token { get { return token; } }
@@ -258,7 +267,7 @@ namespace Luma
         private void SendJson(NetworkStream ns, int code, object payload)
         {
             string s;
-            try { s = json.Serialize(payload); }
+            try { s = Json.Serialize(payload); }
             catch { s = "{\"ok\":false,\"error\":\"序列化失败\"}"; }
             SendRaw(ns, code, code == 200 ? "OK" : "Bad Request", "application/json; charset=utf-8",
                 Encoding.UTF8.GetBytes(s), null);
@@ -270,7 +279,7 @@ namespace Luma
             d["ok"] = false;
             d["error"] = message;
             SendRaw(ns, code, code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request",
-                "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json.Serialize(d)), null);
+                "application/json; charset=utf-8", Encoding.UTF8.GetBytes(Json.Serialize(d)), null);
         }
 
         // ==================================================================
@@ -317,19 +326,21 @@ namespace Luma
             {
                 if (path == "/" || path == "/index.html")
                 {
-                    string html = WebUi.IndexHtml(token);
-                    SendRaw(ns, 200, "OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html),
+                    byte[] html = indexBytes ?? (indexBytes = Encoding.UTF8.GetBytes(WebUi.IndexHtml(token)));
+                    SendRaw(ns, 200, "OK", "text/html; charset=utf-8", html,
                         "Content-Security-Policy: " + Csp + "\r\n");
                     return;
                 }
                 if (path == "/styles.css")
                 {
-                    SendRaw(ns, 200, "OK", "text/css; charset=utf-8", Encoding.UTF8.GetBytes(WebUi.StylesCss()), null);
+                    byte[] css = stylesBytes ?? (stylesBytes = Encoding.UTF8.GetBytes(WebUi.StylesCss()));
+                    SendRaw(ns, 200, "OK", "text/css; charset=utf-8", css, null);
                     return;
                 }
                 if (path == "/app.js")
                 {
-                    SendRaw(ns, 200, "OK", "application/javascript; charset=utf-8", Encoding.UTF8.GetBytes(WebUi.AppJs()), null);
+                    byte[] js = appJsBytes ?? (appJsBytes = Encoding.UTF8.GetBytes(WebUi.AppJs()));
+                    SendRaw(ns, 200, "OK", "application/javascript; charset=utf-8", js, null);
                     return;
                 }
                 if (path == "/favicon.ico")
@@ -369,7 +380,7 @@ namespace Luma
             {
                 if (body == null || body.Length == 0) return new Dictionary<string, object>();
                 string s = Encoding.UTF8.GetString(body);
-                object o = json.DeserializeObject(s);
+                object o = Json.DeserializeObject(s);
                 return o as Dictionary<string, object>;
             }
             catch { return null; }
@@ -567,6 +578,7 @@ namespace Luma
                         SendError(ns, 400, err ?? "设置开机自启失败");
                         return;
                     }
+                    app.InvalidateAutoStartCache();
                     SendJson(ns, 200, OkState());
                     return;
                 }
