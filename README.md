@@ -214,19 +214,26 @@ warmth=0
 | 文件 | 作用 |
 | --- | --- |
 | `Program.cs` | 入口：界面启动参数（`--screen` / `--minimized` / `--no-tray` / `--port`）与命令行工具（`Cli`）、单实例互斥量与唤出事件 |
-| `AppCore.cs` | 线程安全核心：显示器模型、DDC 写队列（55 ms 合并）、探测线程、状态快照、配置保存防抖、热键动作、Gamma 重应用，以及模板定时排程（10 秒定时检查、时段匹配与重叠优先级、回滚快照捕获 / 恢复、排程运行状态持久化） |
+| `AppCore.cs` | 线程安全核心（`partial class AppCore` 主文件）：显示器模型、对外操作、热键动作、配置保存防抖、生命周期与持久化 |
+| `AppCore.Templates.cs` | `AppCore` 分部：模板增删改查、重命名、快照与持久化 |
+| `AppCore.Schedule.cs` | `AppCore` 分部：模板定时排程（10 秒定时检查、时段匹配与重叠优先级、回滚快照捕获 / 恢复、排程运行状态持久化） |
+| `AppCore.Probe.cs` | `AppCore` 分部：后台探测线程（显示器探测、DDC 探测与自动复查） |
+| `AppCore.Ddc.cs` | `AppCore` 分部：DDC 写队列（55 ms 合并、失败退避重试）与 Gamma 重应用（含伽马表缓存） |
+| `AppCore.Snapshot.cs` | `AppCore` 分部：状态快照组装（显示器 / 模板 / 自启状态缓存、模式与快照代次缓存） |
 | `HttpServer.cs` | `TcpListener` 极简 HTTP/1.1 服务：静态资源、API 路由（含模板排程接口）、token / Host / Origin 校验、CSP 与安全响应头 |
 | `WebUi.cs` | 从 exe 托管资源加载 `index.html` / `styles.css` / `app.js` / `Luma.ico` 并注入页面 token |
 | `AppWindow.cs` | `WindowManager`：查找 Edge、`--app` 启动、窗口定位、单窗口激活置前、`WM_SETICON` 图标替换（任务栏 24×DPI/96、标题栏 `SM_CXSMICON`）与 `ITaskbarList` 刷新 |
 | `AppHost.cs` | `ApplicationContext`：隐藏消息窗口（全局热键）、托盘图标与右键菜单构建、800 ms 窗口守护、关闭窗口提示驻留、系统事件、单实例唤出监听、退出清理 |
 | `TrayMenu.cs` | Win11 风格自绘托盘菜单（`Form`）：白色大圆角卡片、CS_DROPSHADOW 阴影、灰色标题、深色状态行、细分隔线、圆角悬停高亮、绿色对勾，按系统 DPI 缩放并在工作区内自动定位 |
 | `Native.cs` | P/Invoke：dxva2 物理显示器与 VCP、`EnumDisplaySettingsEx` / `ChangeDisplaySettingsEx` 与 DEVMODE、`QueryDisplayConfig` 友好名称、`SetDeviceGammaRamp`、窗口枚举/激活/图标/DPI 等 |
-| `Display.cs` | `DisplayInfo` / `DisplayManager`：枚举显示器、显示模式枚举与切换、加载保存值、DDC 探测与读写、Gamma 曲线与色温乘数、恢复中性 |
+| `DisplayModel.cs` | 显示数据模型：`DdcSupport` 枚举、`DisplayModeInfo`、`DisplayInfo`、`ProbeResult` |
+| `DisplayManager.cs` | `partial class DisplayManager`：枚举显示器、显示模式枚举与切换、加载保存值、DDC 探测与读写 |
+| `ColorTemp.cs` | `DisplayManager` 分部：Gamma 曲线、伽马表缓存与色温乘数、恢复中性 |
 | `Settings.cs` | `Luma-data\settings.ini` 的读写与显示器匹配 |
 | `AutoStart.cs` | 开机自启：读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Luma` 值，提供 `supported / enabled / registered / command / stale` 状态 |
 | `Templates.cs` | 模板模型与持久化：`Luma-data\templates.json` 的加载、保存（同名覆盖）、重命名、删除与快照；模板的定时字段（`ScheduleEnabled` / `Start` / `End`）及时间校验；`Luma-data\schedule_state.json` 排程运行状态（`ActiveId` + `Rollback`）的读写 |
-| `Controls.cs` | `Theme` 配色字体、旧版自绘控件、`IconFactory` 图标加载与矢量回退 |
-| `MainForm.cs` | 旧版自绘主窗口（已不再作为主窗口使用，仍参与编译并复用 `MinimalMenuRenderer` / 托盘菜单样式） |
+| `Controls.cs` | `Theme` 配色字体与 `IconFactory` 图标加载及矢量回退 |
+| `TrayRender.cs` | `MinimalMenuRenderer` / `MinimalColorTable`：托盘菜单与迷你图标渲染（原 `MainForm.cs` 中仍在使用的部分） |
 | `web\index.html` `styles.css` `app.js` | 界面：侧栏 + 三视图（显示控制 / 模板 / 设置）结构、Codex 风格样式（暖白底、圆角卡片、彩色渐变主控面板、玻璃质感统计条、彩色色温滑轨、可收起侧栏、独立滚动卡片区、弹窗与空态）、状态轮询（带序号防旧数据覆盖）与模板定时 / 模板 / 自启 / 侧栏交互逻辑 |
 | `app.manifest` | `asInvoker`、Windows 10/11 兼容性、PerMonitorV2 高 DPI、Common Controls v6 |
 | `Luma.ico` | 19 档多尺寸图标（16 / 20 / 24 / 28 / 30 / 32 / 36 / 40 / 42 / 48 / 54 / 56 / 60 / 64 / 72 / 84 / 96 / 128 / 256）：全部档位统一为黑底圆角方块 + 白色 8 芒线太阳（托盘 16 / 20 px 与任务栏图标同一样式），方块向内收 5% 以匹配任务栏其他应用图标的视觉大小；≤96 px 用 32 位 DIB 存储，128 / 256 px 用 PNG。同时作为 Win32 图标资源与托管资源嵌入 exe |
